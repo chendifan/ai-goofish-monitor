@@ -59,15 +59,19 @@ function isPresetCronValue(value: string): boolean {
   return cronPresets.value.some((preset) => preset.value === value)
 }
 
-// 判断当前 cron 是否为预设值
-const isPresetCron = computed(() => isPresetCronValue(form.value.cron))
+// 预设选择器选项：预设值加上当前非预设的自定义值，保证显示与表单值一致
+const cronOptions = computed(() => {
+  const options = [...cronPresets.value]
+  const current = form.value.cron
+  if (current && !isPresetCronValue(current)) {
+    options.push({ value: current, label: current })
+  }
+  return options
+})
 
 // 预设选择的值
 const presetCronValue = computed({
-  get: () => {
-    if (!isPresetCron.value) return EMPTY_CRON_VALUE
-    return form.value.cron || EMPTY_CRON_VALUE
-  },
+  get: () => form.value.cron || EMPTY_CRON_VALUE,
   set: (val: string) => { form.value.cron = val === EMPTY_CRON_VALUE ? '' : val },
 })
 const accountStrategyOptions = computed(() => [
@@ -345,8 +349,8 @@ function handleSubmit() {
                   <SelectValue :placeholder="t('tasks.form.cronPlaceholder')" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem v-for="preset in cronPresets" :key="preset.value" :value="preset.value">
-                    {{ preset.label }}
+                  <SelectItem v-for="option in cronOptions" :key="option.value" :value="option.value">
+                    {{ option.label }}
                   </SelectItem>
                 </SelectContent>
               </Select>
