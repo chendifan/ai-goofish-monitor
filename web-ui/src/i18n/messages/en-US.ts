@@ -203,6 +203,8 @@ const enUS = {
       strongRecommend: 'Strong Buy',
       notRecommended: 'Skip',
       pending: 'Watch',
+      needsConfirm: 'Needs confirmation',
+      rejected: 'Rejected by gates',
       analyzing: 'AI is still analyzing the potential value of this item...',
       collapse: 'Hide details',
       expand: 'Read full reason',

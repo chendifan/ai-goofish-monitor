@@ -37,6 +37,8 @@ export interface SellerInfo {
 export interface AiAnalysis {
   is_recommended: boolean;
   reason: string;
+  decision?: 'recommend' | 'needs_confirm' | 'reject';
+  open_questions?: string[];
   analysis_source?: 'ai' | 'keyword';
   keyword_hit_count?: number;
   value_score?: number;
