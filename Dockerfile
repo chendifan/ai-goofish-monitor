@@ -48,6 +48,7 @@ COPY --from=frontend-builder /dist /app/dist
 COPY src /app/src
 COPY spider_v2.py /app/spider_v2.py
 COPY prompts /app/prompts
+COPY gates /app/gates
 COPY static /app/static
 COPY config.json.example /app/config.json.example
 
