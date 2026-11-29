@@ -1,0 +1,107 @@
+{
+  "task_name": "4090 48G",
+  "gates": [
+    {
+      "id": "core",
+      "label": "核心必须是4090，禁止4090D",
+      "kind": "term",
+      "hard": true,
+      "patterns": [
+        "4090"
+      ],
+      "forbidden": [
+        "4090d"
+      ]
+    },
+    {
+      "id": "capacity",
+      "label": "显存必须是48G",
+      "kind": "capacity",
+      "hard": true,
+      "params": {
+        "total": 48
+      }
+    },
+    {
+      "id": "category",
+      "label": "必须是单卡，不是整机或部署服务",
+      "kind": "term",
+      "hard": true,
+      "patterns": [],
+      "forbidden": [
+        "整机",
+        "4卡",
+        "8卡",
+        "服务器",
+        "部署",
+        "模型",
+        "工作站",
+        "套件"
+      ]
+    },
+    {
+      "id": "warranty",
+      "label": "必须提供保修",
+      "kind": "term",
+      "hard": true,
+      "patterns": [
+        "质保",
+        "保修",
+        "联保"
+      ],
+      "forbidden": [
+        "无保修",
+        "没有保修",
+        "不保修",
+        "无质保"
+      ]
+    },
+    {
+      "id": "price_basis",
+      "label": "标价必须对应48G这一档，不能是最低SKU",
+      "kind": "price_basis",
+      "hard": true,
+      "params": {
+        "mode": "variant_match",
+        "target_capacity": 48
+      }
+    },
+    {
+      "id": "region",
+      "label": "优先广东省内，深圳优先",
+      "kind": "term",
+      "hard": false,
+      "patterns": [
+        "广东",
+        "深圳",
+        "东莞"
+      ],
+      "forbidden": [],
+      "params": {
+        "field": "region",
+        "pass_when_absent": true
+      }
+    },
+    {
+      "id": "form_factor",
+      "label": "优先魔改风冷形态，原始涡轮在价格优势下可接受",
+      "kind": "llm",
+      "hard": false,
+      "source": "llm"
+    },
+    {
+      "id": "onsite_check",
+      "label": "厂货需要支持实地参观或自提验货",
+      "kind": "llm",
+      "hard": false,
+      "source": "llm"
+    },
+    {
+      "id": "seller_type",
+      "label": "正规改卡厂或品相对的个人玩家",
+      "kind": "llm",
+      "hard": true,
+      "source": "llm"
+    }
+  ]
+}

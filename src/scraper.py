@@ -52,6 +52,8 @@ from src.services.item_analysis_dispatcher import (
     ItemAnalysisDispatcher,
     ItemAnalysisJob,
 )
+from src.services.gate_loader import load_gates
+from src.services.price_baseline import load_price_baseline
 from src.services.price_history_service import (
     build_market_reference,
     load_price_snapshots,
@@ -519,6 +521,8 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
     if decision_mode not in {"ai", "keyword"}:
         decision_mode = "ai"
     keyword_rules = task_config.get("keyword_rules") or []
+    task_gates = tuple(load_gates(task_config.get("task_name", "Untitled Task")))
+    task_price_baseline = load_price_baseline(task_config.get("task_name", "Untitled Task"))
     free_shipping = task_config.get("free_shipping", False)
     raw_new_publish = task_config.get("new_publish_option") or ""
     new_publish_option = raw_new_publish.strip()
@@ -1112,6 +1116,11 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
                                 item_data["浏览量"] = await safe_get(
                                     item_do, "browseCnt", default="-"
                                 )
+                                # 商品描述里通常才有具体规格、保修条款和多档标价，
+                                # 门禁判定需要读到这段文本才能判准。
+                                item_data["商品描述"] = str(
+                                    await safe_get(item_do, "desc", default="")
+                                ).strip()
                                 # ...[此处可添加更多从详情页解析出的商品信息]...
 
                                 user_id = await safe_get(seller_do, "sellerId")
@@ -1147,6 +1156,8 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
                                         analyze_images=analyze_images,
                                         prompt_text=ai_prompt_text,
                                         keyword_rules=tuple(keyword_rules or []),
+                                        gates=task_gates,
+                                        price_baseline=task_price_baseline,
                                         final_record=final_record,
                                         seller_id=str(user_id) if user_id else None,
                                         zhima_credit_text=zhima_credit_text,

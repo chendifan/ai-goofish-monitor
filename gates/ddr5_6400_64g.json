@@ -1,0 +1,154 @@
+{
+  "task_name": "DDR5 6400 64G",
+  "gates": [
+    {
+      "id": "interface",
+      "label": "台式机 UDIMM，禁止笔记本内存",
+      "kind": "term",
+      "hard": true,
+      "patterns": [],
+      "forbidden": [
+        "so-dimm",
+        "sodimm",
+        "笔记本",
+        "laptop"
+      ],
+      "params": {
+        "pass_when_absent": true
+      }
+    },
+    {
+      "id": "capacity",
+      "label": "64G，即 32G/条 × 2",
+      "kind": "capacity",
+      "hard": true,
+      "params": {
+        "total": 64,
+        "per_module": 32,
+        "quantity": 2
+      }
+    },
+    {
+      "id": "frequency",
+      "label": "6000 或 6400MHz",
+      "kind": "number",
+      "hard": true,
+      "params": {
+        "field": "frequency",
+        "allowed": [
+          6000,
+          6400
+        ]
+      }
+    },
+    {
+      "id": "timing",
+      "label": "C32（CL32）时序",
+      "kind": "number",
+      "hard": false,
+      "params": {
+        "field": "timing",
+        "allowed": [
+          32
+        ]
+      }
+    },
+    {
+      "id": "die_brand",
+      "label": "颗粒必须是海力士或镁光",
+      "kind": "term",
+      "hard": true,
+      "patterns": [
+        "海力士",
+        "hynix",
+        "a-die",
+        "b-die",
+        "镁光",
+        "micron"
+      ],
+      "forbidden": [
+        "三星",
+        "samsung",
+        "长存",
+        "cjrx"
+      ]
+    },
+    {
+      "id": "brand",
+      "label": "品牌可识别，白牌或无品牌不要",
+      "kind": "term",
+      "hard": true,
+      "patterns": [
+        "芝奇",
+        "g.skill",
+        "金士顿",
+        "kingston",
+        "英睿达",
+        "crucial",
+        "海盗船",
+        "corair",
+        "宏碁",
+        "acer",
+        "掠夺者",
+        "十铨",
+        "tpc",
+        "威刚",
+        "xpg",
+        "阿斯加特",
+        "asgard",
+        "科赋",
+        "klevv",
+        "光威",
+        "gloway"
+      ],
+      "forbidden": [
+        "白牌",
+        "无品牌",
+        "杂牌"
+      ]
+    },
+    {
+      "id": "seller_credit",
+      "label": "卖家信用至少良好",
+      "kind": "credit",
+      "hard": true,
+      "params": {
+        "min_rank": 1
+      }
+    },
+    {
+      "id": "shipping",
+      "label": "必须支持邮寄",
+      "kind": "term",
+      "hard": true,
+      "patterns": [],
+      "forbidden": [
+        "仅限面交",
+        "仅自提",
+        "只面交",
+        "本地自提"
+      ],
+      "params": {
+        "pass_when_absent": true
+      }
+    },
+    {
+      "id": "price_basis",
+      "label": "标价必须是两条共64G的价格，不能是单条价",
+      "kind": "price_basis",
+      "hard": true,
+      "params": {
+        "mode": "baseline_compare",
+        "target_capacity": 64,
+        "per_module": 32
+      }
+    },
+    {
+      "id": "seller_type",
+      "label": "个人玩家或装机者，不是内存贩子",
+      "kind": "llm",
+      "hard": false,
+      "source": "llm"
+    }
+  ]
+}

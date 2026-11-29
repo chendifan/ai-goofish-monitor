@@ -5,10 +5,14 @@
 import asyncio
 import copy
 import os
-from dataclasses import dataclass
-from typing import Awaitable, Callable, Optional
+from dataclasses import dataclass, field
+from typing import Any, Awaitable, Callable, Optional
 
 from src.keyword_rule_engine import build_search_text, evaluate_keyword_rules
+from src.ai_message_builder import build_gate_block
+from src.domain.models.gate import Gate
+from src.services.gate_engine import build_decision, evaluate_code_gates, verify_llm_claims
+from src.services.spec_facts import build_facts
 
 
 SellerLoader = Callable[[str], Awaitable[dict]]
@@ -30,6 +34,8 @@ class ItemAnalysisJob:
     seller_id: Optional[str]
     zhima_credit_text: Optional[str]
     registration_duration_text: str
+    gates: tuple[Gate, ...] = ()
+    price_baseline: dict[int, dict[str, Any]] = field(default_factory=dict)
 
 
 class ItemAnalysisDispatcher:
@@ -73,10 +79,22 @@ class ItemAnalysisDispatcher:
         record = copy.deepcopy(job.final_record)
         item_data = record.get("商品信息", {}) or {}
         record["卖家信息"] = await self._load_seller_info(job)
-        record["ai_analysis"] = await self._build_analysis_result(job, record)
+        gates = list(job.gates)
+        facts = build_facts(record, job.price_baseline)
+        code_results = evaluate_code_gates(facts, gates)
+        hard_fail = [item for item in code_results if item.status == "fail" and item.hard]
+        if gates and hard_fail and job.decision_mode == "ai":
+            base = self._build_gate_reject_result(job, hard_fail)
+        else:
+            base = await self._build_analysis_result(job, record)
+        claim_results = []
+        if gates and job.decision_mode == "ai":
+            claim_results = verify_llm_claims(gates, facts, base.get("gate_claims") or {})
+        analysis = build_decision(gates, code_results + claim_results, base)
+        record["ai_analysis"] = analysis
         if await self._saver(record, job.keyword):
             self.completed_count += 1
-        await self._notify_if_recommended(item_data, record["ai_analysis"])
+        await self._notify_if_recommended(item_data, analysis)
 
     async def _load_seller_info(self, job: ItemAnalysisJob) -> dict:
         seller_info = {}
@@ -109,6 +127,15 @@ class ItemAnalysisDispatcher:
             "keyword_hit_count": 0,
         }
 
+    def _build_gate_reject_result(self, job: ItemAnalysisJob, failures: list) -> dict:
+        labels = "；".join(f"{item.label}（{item.evidence or item.detail}）" for item in failures)
+        return {
+            "analysis_source": job.decision_mode,
+            "is_recommended": False,
+            "reason": f"硬门禁否决：{labels}",
+            "keyword_hit_count": 0,
+        }
+
     def _build_ai_error_result(self, reason: str, *, error: str = "") -> dict:
         payload = {
             "analysis_source": "ai",
@@ -126,7 +153,8 @@ class ItemAnalysisDispatcher:
             image_paths = await self._download_images(job, record)
             if not job.prompt_text:
                 return self._build_ai_error_result("任务未配置AI prompt，跳过分析。")
-            ai_result = await self._ai_analyzer(record, image_paths, job.prompt_text)
+            prompt_text = job.prompt_text + build_gate_block(list(job.gates))
+            ai_result = await self._ai_analyzer(record, image_paths, prompt_text)
             if not ai_result:
                 return self._build_ai_error_result(
                     "AI analysis returned None after retries.",

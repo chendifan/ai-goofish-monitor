@@ -1,5 +1,7 @@
 import asyncio
 
+from src.services.gate_loader import load_gates
+
 from src.services.item_analysis_dispatcher import (
     ItemAnalysisDispatcher,
     ItemAnalysisJob,
@@ -186,3 +188,139 @@ def test_item_analysis_dispatcher_records_missing_images():
 
     asyncio.run(run())
     assert saved_records[0]["ai_analysis"]["image_missing_count"] == 1
+
+
+def test_hard_gate_rejects_before_calling_ai():
+    gates = tuple(load_gates("DDR5 6400 64G"))
+    saved_records = []
+    notifications = []
+
+    async def seller_loader(user_id: str):
+        return {"卖家信用等级": "卖家信用极好"}
+
+    async def image_downloader(product_id: str, image_urls: list[str], task_name: str):
+        return []
+
+    async def ai_analyzer(record: dict, image_paths: list[str], prompt_text: str):
+        raise AssertionError("硬门禁失败时不应调用 AI")
+
+    async def notifier(item_data: dict, reason: str):
+        notifications.append(reason)
+
+    async def saver(record: dict, keyword: str):
+        saved_records.append(record)
+        return True
+
+    async def run():
+        dispatcher = ItemAnalysisDispatcher(
+            concurrency=1,
+            skip_ai_analysis=False,
+            seller_loader=seller_loader,
+            image_downloader=image_downloader,
+            ai_analyzer=ai_analyzer,
+            notifier=notifier,
+            saver=saver,
+        )
+        dispatcher.submit(
+            ItemAnalysisJob(
+                keyword="demo",
+                task_name="Demo",
+                decision_mode="ai",
+                analyze_images=False,
+                prompt_text="prompt",
+                keyword_rules=(),
+                final_record={
+                    "商品信息": {
+                        "商品ID": "1",
+                        "商品标题": "金士顿内存 16g×2 6400 c32 海力士 a die",
+                        "当前售价": "5000",
+                        "商品描述": "",
+                        "商品图片列表": [],
+                    },
+                    "卖家信息": {},
+                },
+                seller_id="seller-1",
+                zhima_credit_text="优秀",
+                registration_duration_text="来闲鱼1年",
+                gates=gates,
+            )
+        )
+        await dispatcher.join()
+
+    asyncio.run(run())
+    analysis = saved_records[0]["ai_analysis"]
+    assert analysis["decision"] == "reject"
+    assert analysis["is_recommended"] is False
+    assert "capacity" in {item["gate_id"] for item in analysis["gate_results"] if item["status"] == "fail"}
+    assert notifications == []
+
+
+def test_pending_gate_keeps_item_out_of_notifications():
+    gates = tuple(load_gates("DDR5 6400 64G"))
+    saved_records = []
+    notifications = []
+
+    async def seller_loader(user_id: str):
+        return {"卖家信用等级": "卖家信用极好"}
+
+    async def image_downloader(product_id: str, image_urls: list[str], task_name: str):
+        return []
+
+    async def ai_analyzer(record: dict, image_paths: list[str], prompt_text: str):
+        return {
+            "analysis_source": "ai",
+            "is_recommended": True,
+            "reason": "个人玩家",
+            "keyword_hit_count": 0,
+            "gate_claims": {"seller_type": {"status": "pass", "quote": "个人自用", "source": "text"}},
+        }
+
+    async def notifier(item_data: dict, reason: str):
+        notifications.append(reason)
+
+    async def saver(record: dict, keyword: str):
+        saved_records.append(record)
+        return True
+
+    async def run():
+        dispatcher = ItemAnalysisDispatcher(
+            concurrency=1,
+            skip_ai_analysis=False,
+            seller_loader=seller_loader,
+            image_downloader=image_downloader,
+            ai_analyzer=ai_analyzer,
+            notifier=notifier,
+            saver=saver,
+        )
+        dispatcher.submit(
+            ItemAnalysisJob(
+                keyword="demo",
+                task_name="Demo",
+                decision_mode="ai",
+                analyze_images=False,
+                prompt_text="prompt",
+                keyword_rules=(),
+                final_record={
+                    "商品信息": {
+                        "商品ID": "2",
+                        "商品标题": "芝奇内存 32g×2 6400 c32 海力士 个人自用 包邮",
+                        "当前售价": "2400",
+                        "商品描述": "",
+                        "商品图片列表": [],
+                    },
+                    "卖家信息": {},
+                },
+                seller_id="seller-2",
+                zhima_credit_text="优秀",
+                registration_duration_text="来闲鱼1年",
+                gates=gates,
+            )
+        )
+        await dispatcher.join()
+
+    asyncio.run(run())
+    analysis = saved_records[0]["ai_analysis"]
+    assert analysis["decision"] == "needs_confirm"
+    assert analysis["is_recommended"] is False
+    assert "标价必须是两条共64G的价格，不能是单条价" in analysis["open_questions"]
+    assert notifications == []
