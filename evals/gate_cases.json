@@ -1,0 +1,21 @@
+{
+  "comment": "标签来自人工读标题（描述当时抓不到），用来盯着规格读取的回归。改标签就是改判定预期。",
+  "cases": [
+    {"task": "DDR5 6400 64G", "title": "金士顿fury beast ddr5内存条 16g×2 6400 c32 海力士", "gate": "capacity", "expected": "fail", "note": "16G×2 实际只有 32G"},
+    {"task": "DDR5 6400 64G", "title": "光威龙武 ddr5 6400 24g×2套装 海力士 m-die cl32", "gate": "capacity", "expected": "fail", "note": "24G×2 是 48G"},
+    {"task": "DDR5 6400 64G", "title": "芝奇内存条64G 6400C32 32G×2套条 海力士Adie", "gate": "capacity", "expected": "pass", "note": "汉字紧跟数字时也要读到规格"},
+    {"task": "DDR5 6400 64G", "title": "宏碁冰刃 64G（32g×2）6400 c32 海力士 adie 套条", "gate": "capacity", "expected": "pass"},
+    {"task": "DDR5 6400 64G", "title": "威刚xpg威龙d300 ddr5 6400 32g 单张 自用", "gate": "capacity", "expected": "fail", "note": "只有一条 32G"},
+    {"task": "DDR5 6400 64G", "title": "阿斯加特雷神 6400c32海力士Adie 32×2套条", "gate": "timing", "expected": "pass", "note": "c32 紧跟汉字"},
+    {"task": "DDR5 6400 64G", "title": "芝奇 ddr5 64 00MHz c32 海力士 32g×2 套条", "gate": "frequency", "expected": "pass", "note": "数字被空格断开"},
+    {"task": "DDR5 6400 64G", "title": "芝奇 ddr5 6400 c30 海力士 32g×2 套条", "gate": "timing", "expected": "fail", "note": "C30 是软门禁，不能推荐但不至于否决"},
+    {"task": "DDR5 6400 64G", "title": "三星 ddr5 5600 16g 笔记本内存 sodimm 拆机", "gate": "interface", "expected": "fail"},
+    {"task": "DDR5 6400 64G", "title": "芝奇 ddr5 6400 32g 单条 海力士 c32 单条价", "price": "3000", "gate": "price_basis", "expected": "fail", "note": "文本说明按单条计价"},
+    {"task": "DDR5 6400 64G", "title": "芝奇 ddr5 6400 64g（32g×2）套条 海力士 c32", "price": "4000", "gate": "price_basis", "expected": "pass", "note": "文本说明按整套计价"},
+    {"task": "4090 48G", "title": "4090 48G双宽涡轮 全新三年质保", "gate": "capacity", "expected": "pass", "note": "48G 紧跟汉字"},
+    {"task": "4090 48G", "title": "出全新4090涡轮 24g 48G都有 三年质保", "gate": "capacity", "expected": "needs_confirm", "note": "多档商品，标价对应哪一档不确定"},
+    {"task": "4090 48G", "title": "源头工厂出 RTX4090D涡轮 48G 三年质保", "gate": "core", "expected": "fail", "note": "4090D 不要"},
+    {"task": "4090 48G", "title": "4090 48G 8卡运算服务器 需要部署", "gate": "category", "expected": "fail"},
+    {"task": "4090 48G", "title": "4090 48G 涡轮卡 个人出 无保修", "gate": "warranty", "expected": "fail", "note": "否定措辞不能当成提供保修"}
+  ]
+}
