@@ -33,21 +33,28 @@
       "label": "6000 或 6400MHz",
       "kind": "number",
       "hard": true,
+      "value_pattern": "(?<![a-z0-9])(\\d{4,5})(?!\\d)",
       "params": {
-        "field": "frequency",
         "allowed": [
           6000,
           6400
         ]
-      }
+      },
+      "anchors": [
+        "ddr",
+        "内存",
+        "mhz",
+        "mt/s",
+        "频率"
+      ]
     },
     {
       "id": "timing",
       "label": "C32（CL32）时序",
       "kind": "number",
       "hard": false,
+      "value_pattern": "(?:cl|c)\\s*(\\d{2,3})(?!\\d)",
       "params": {
-        "field": "timing",
         "allowed": [
           32
         ]

@@ -6,9 +6,11 @@ code 门禁只认当前商品文本里的事实。llm 门禁的引用如果不�
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from src.domain.models.gate import Gate, GateClaim, GateResult
+from src.services.spec_facts import DEFAULT_NUMBER_PATTERN, extract_number_values
 
 _PASS_STATUSES = {"pass", "ok", "通过"}
 _FAIL_STATUSES = {"fail", "reject", "否决"}
@@ -137,8 +139,13 @@ def _evaluate_capacity(gate: Gate, facts: dict[str, Any]) -> GateResult:
 
 
 def _evaluate_number(gate: Gate, facts: dict[str, Any]) -> GateResult:
+    pattern = re.compile(gate.value_pattern or DEFAULT_NUMBER_PATTERN.pattern, re.IGNORECASE)
+    anchors = [anchor.lower() for anchor in gate.anchors]
+    values = extract_number_values(pattern, facts["item_text"], anchors)
+    if not values:
+        # 数字被空格断开时（"64 00MHz"）再去掉空格的文本里读一次。
+        values = extract_number_values(pattern, facts["dense_item_text"], anchors)
     allowed = {int(value) for value in gate.params.get("allowed", [])}
-    values = facts.get(gate.params.get("field", ""), [])
     if not values:
         return _result(gate, "needs_confirm", detail="文本里没有该数值")
     conflicts = [item for item in values if item["value"] not in allowed]

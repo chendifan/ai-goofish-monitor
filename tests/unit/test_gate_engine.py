@@ -54,6 +54,17 @@ def test_frequency_gate_handles_spaced_digits_in_title():
     assert _result_for(gates, record, "frequency").status == "pass"
 
 
+def test_number_gate_only_counts_numbers_that_describe_the_item():
+    """数字门禁要读商品规格，正文里的对比区间和单条价不能当成规格。"""
+    gates = load_gates("DDR5 6400 64G")
+    prose = _record("阿斯加特 ddr5 6400 32g×2 套条 64g，这是6400频率的，带宽差距 - 4800→5600", "4200")
+    assert _result_for(gates, prose, "frequency").status == "pass"
+    price = _record("芝奇 ddr5 6400 32g×2 套条 c32，单条价3400", "3400")
+    assert _result_for(gates, price, "frequency").status == "pass"
+    adjacency = _record("芝奇幻锋戟6800 c34 24g×2 套条 海力士颗粒", "4200")
+    assert _result_for(gates, adjacency, "frequency").status == "fail"
+
+
 def test_gpu_multi_sku_listing_is_confirm_not_pass():
     gates = load_gates("4090 48G")
     title = "4090 24g双宽涡轮 现货150张 4090 48g双宽涡轮 现货200张 质保三年 广东发货"
@@ -147,8 +158,12 @@ def test_spec_numbers_followed_by_chinese_are_still_matched():
 
     memory_facts = build_facts(_record("芝奇内存条64G 6400C32 32G×2套条 海力士Adie", "6200"))
     assert any(group["total"] == 64 for group in memory_facts["capacities"])
-    assert any(item["value"] == 6400 for item in memory_facts["frequency"])
-    assert any(item["value"] == 32 for item in memory_facts["timing"])
+    memory_results = {
+        item.gate_id: item
+        for item in evaluate_code_gates(memory_facts, load_gates("DDR5 6400 64G"))
+    }
+    assert memory_results["frequency"].status == "pass"
+    assert memory_results["timing"].status == "pass"
 
 
 def test_description_text_can_satisfy_gates_that_title_alone_cannot():

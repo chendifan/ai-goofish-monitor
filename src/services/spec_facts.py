@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 from src.keyword_rule_engine import normalize_text
 
@@ -16,9 +16,17 @@ from src.keyword_rule_engine import normalize_text
 _CAPACITY_PAIR = re.compile(r"(?<!\d)(\d+)\s*(?:gb|g)\s*[x×]\s*(\d+)(?!\d)", re.IGNORECASE)
 _CAPACITY_PAIR_REVERSED = re.compile(r"(?<!\d)(\d+)\s*[x×]\s*(\d+)\s*(?:gb|g)(?![a-z0-9])", re.IGNORECASE)
 _SINGLE_CAPACITY = re.compile(r"(?<!\d)(\d+)\s*(?:gb|g)(?![a-z0-9])", re.IGNORECASE)
-_FREQUENCY = re.compile(r"(?<!\d)(4800|5200|5600|6000|6400|6600|6800|7200|8000)(?!\d)", re.IGNORECASE)
-_FREQUENCY_UNIT = re.compile(r"(?<!\d)(\d{4,5})\s*(?:mhz|mt/s)(?![a-z0-9])", re.IGNORECASE)
-_TIMING = re.compile(r"(?:cl|c)\s*(\d{2,3})(?!\d)", re.IGNORECASE)
+DEFAULT_NUMBER_PATTERN = re.compile(r"(?<![a-z0-9])(\d{4,5})(?!\d)", re.IGNORECASE)
+_COMPARISON_JOIN = re.compile(r"[→~]\s*\d", re.IGNORECASE)
+_DATE_FOLLOW = re.compile(r"^[年月日]", re.IGNORECASE)
+# 数字紧跟时序、容量、数量或频率单位时，说明它写在规格位置上。
+_SPEC_SUFFIX = re.compile(
+    r"^\s*(?:c\d{2,3}|[x×]\d+|\d{2,3}\s*(?:gb|g)|mhz|mt/s)", re.IGNORECASE
+)
+_SPEC_PREFIX = re.compile(r"(?:f\d-|ddr\d?)$", re.IGNORECASE)
+# 数字之间被空格断开的写法（"64 00MHz"）只在后面带单位时合并，
+# 否则 "6400 32G" 会被连成 "640032"，"6400C32 32G×2" 里的时序也会被连错。
+_SPACED_NUMBER = re.compile(r"(?<=\d{2})\s+(?=\d{2}(?:mhz|mt/s))", re.IGNORECASE)
 _VARIANT_SEGMENT = re.compile(r"价格\s*[:：]\s*(.{0,60}?)(?=价格|$)")
 _MODEL_CODE = re.compile(r"(?<![a-z0-9])[a-z]*[0-9]+[a-z0-9]*(?![a-z0-9])", re.IGNORECASE)
 
@@ -29,6 +37,8 @@ _KIT_TOTAL_SUFFIX = re.compile(r"-(\d+)(?!\d)")
 
 CREDIT_RANKS = {"极好": 2, "良好": 1, "一般": 0, "较差": -1}
 PLAUSIBLE_CAPACITY_VALUES = {8, 12, 16, 24, 32, 48, 64, 96, 128, 192}
+_PRICE_GUARD_WINDOW = 6
+_ANCHOR_WINDOW = 10
 
 
 def parse_price(value: Any) -> Optional[float]:
@@ -58,17 +68,14 @@ def build_facts(
     item = record.get("商品信息", {}) or {}
     seller = record.get("卖家信息", {}) or {}
     item_text = build_item_text(record)
-    dense_text = re.sub(r"(?<=\d{2})\s+(?=\d{2})", "", item_text)
+    dense_text = _SPACED_NUMBER.sub("", item_text)
     credit_text = str(seller.get("卖家信用等级") or "")
 
     return {
         "item_text": item_text,
+        "dense_item_text": dense_text,
         "displayed_price": parse_price(item.get("当前售价")),
         "capacities": _extract_capacities(item_text),
-        # 频率用去掉空格的文本找（标题里常见 "64 00MHz"），时序用原文找，
-        # 否则 "6400C32 32G×2" 会被连成 "C3232" 读错。
-        "frequency": _extract_frequency(dense_text),
-        "timing": _extract_number_values(_TIMING, item_text),
         "model_code_kit": _extract_model_code_kit(item_text),
         "variant_prices": _extract_variant_prices(item_text),
         "price_basis_words": {
@@ -117,39 +124,40 @@ def _extract_capacities(item_text: str) -> list[dict[str, Any]]:
     return groups
 
 
-def _extract_number_values(pattern: re.Pattern[str], text: str) -> list[dict[str, Any]]:
+def extract_number_values(
+    pattern: re.Pattern[str], text: str, anchors: Sequence[str] = ()
+) -> list[dict[str, Any]]:
     values: list[dict[str, Any]] = []
     seen: set[int] = set()
     for match in pattern.finditer(text):
         value = int(match.group(1))
+        prefix = text[max(0, match.start() - _PRICE_GUARD_WINDOW) : match.start()]
+        suffix = text[match.end() : match.end() + _PRICE_GUARD_WINDOW]
+        if "价" in prefix or "元" in suffix:
+            continue
+        # 两个数字连在一起（"4800→5600"）是在说差别，不是这条商品的规格。
+        if _COMPARISON_JOIN.search(prefix) or _COMPARISON_JOIN.search(suffix):
+            continue
+        # 紧跟年月的数字是日期，不是规格。
+        if _DATE_FOLLOW.match(suffix):
+            continue
+        window = text[max(0, match.start() - _ANCHOR_WINDOW) : match.end() + _ANCHOR_WINDOW]
+        if anchors and not _is_spec_position(prefix, suffix, window, anchors):
+            continue
         if value in seen:
             continue
         seen.add(value)
         values.append({"value": value, "evidence": match.group(0)})
     return values
-def _extract_frequency(text: str) -> list[dict[str, Any]]:
-    values: list[dict[str, Any]] = []
-    seen: set[int] = set()
 
-    def add(value: int, evidence: str) -> None:
-        if value in seen:
-            return
-        seen.add(value)
-        values.append({"value": value, "evidence": evidence})
 
-    for match in _FREQUENCY.finditer(text):
-        value = int(match.group(1))
-        prefix = text[max(0, match.start() - 6) : match.start()]
-        suffix = text[match.end() : match.end() + 3]
-        if "价" in prefix or "元" in suffix:
-            continue
-        add(value, match.group(0))
-
-    for match in _FREQUENCY_UNIT.finditer(text):
-        add(int(match.group(1)), match.group(0))
-
-    return values
-
+def _is_spec_position(prefix: str, suffix: str, window: str, anchors: Sequence[str]) -> bool:
+    """数字要么写在规格位置上，要么在上下文里紧邻门禁声明的锚点词。"""
+    return bool(
+        _SPEC_SUFFIX.match(suffix)
+        or _SPEC_PREFIX.search(prefix)
+        or any(anchor in window for anchor in anchors)
+    )
 
 
 def _extract_model_code_kit(item_text: str) -> Optional[dict[str, Any]]:

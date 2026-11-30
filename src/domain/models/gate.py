@@ -24,6 +24,8 @@ class Gate(BaseModel):
     hard: bool = True
     patterns: list[str] = Field(default_factory=list)
     forbidden: list[str] = Field(default_factory=list)
+    anchors: list[str] = Field(default_factory=list)
+    value_pattern: str = ""
     params: dict[str, Any] = Field(default_factory=dict)
     source: Literal["code", "llm"] = "code"
 
@@ -33,6 +35,8 @@ class Gate(BaseModel):
             description += f"：{'/'.join(self.patterns)}"
         if self.forbidden:
             description += f"，禁止 {'/'.join(self.forbidden)}"
+        if self.anchors:
+            description += f"，数值证据要紧邻 {'/'.join(self.anchors)}"
         if self.params:
             description += f"，判定参数 {self.params}"
         return description
