@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from src.api.routes import results
-from src.services.price_history_service import record_market_snapshots
+from src.services.price_history_service import load_price_snapshots, record_market_snapshots
 
 
 def _write_jsonl(path, records):
@@ -414,3 +414,51 @@ def test_results_blacklist_rules_hide_items_from_view_and_insights(tmp_path, mon
     assert download_resp.status_code == 200
     assert "MacBook Air Intel i5 8+256" in download_resp.text
     assert "MacBook Pro Intel 13寸" in download_resp.text
+
+
+def test_delete_result_file_clears_price_history_and_blacklist_rules(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    jsonl_dir = tmp_path / "jsonl"
+    jsonl_dir.mkdir(parents=True, exist_ok=True)
+
+    demo_product = {"商品ID": "demo-1", "商品标题": "Demo item", "当前售价": "¥1000"}
+    other_product = {"商品ID": "other-1", "商品标题": "Other item", "当前售价": "¥2000"}
+    _write_jsonl(
+        jsonl_dir / "demo_full_data.jsonl",
+        [{"爬取时间": "2026-01-01T01:00:00", "搜索关键字": "demo", "商品信息": demo_product}],
+    )
+    _write_jsonl(
+        jsonl_dir / "other_full_data.jsonl",
+        [{"爬取时间": "2026-01-01T01:00:00", "搜索关键字": "other", "商品信息": other_product}],
+    )
+
+    app = FastAPI()
+    app.include_router(results.router)
+    client = TestClient(app)
+
+    assert sorted(client.get("/api/results/files").json()["files"]) == [
+        "demo_full_data.jsonl",
+        "other_full_data.jsonl",
+    ]
+    record_market_snapshots(keyword="demo", task_name="Demo", items=[demo_product], run_id="run-demo")
+    record_market_snapshots(keyword="other", task_name="Other", items=[other_product], run_id="run-other")
+    client.put(
+        "/api/results/demo_full_data.jsonl/blacklist-rules",
+        json={"keywords": ["demo"]},
+    )
+
+    resp = client.delete("/api/results/files/demo_full_data.jsonl")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["deleted_items"] == 1
+    assert data["deleted_price_snapshots"] == 1
+    assert data["deleted_blacklist_rules"] == 1
+
+    files_after = client.get("/api/results/files").json()["files"]
+    assert "demo_full_data.jsonl" not in files_after
+    assert "other_full_data.jsonl" in files_after
+    assert load_price_snapshots("demo") == []
+    assert len(load_price_snapshots("other")) == 1
+    assert client.get("/api/results/demo_full_data.jsonl/blacklist-rules").json()["keywords"] == []
+    assert client.get("/api/results/other_full_data.jsonl/blacklist-rules").json()["keywords"] == []
+    assert client.delete("/api/results/files/demo_full_data.jsonl").status_code == 404

@@ -10,7 +10,11 @@ from datetime import datetime
 
 from src.infrastructure.persistence.sqlite_bootstrap import bootstrap_sqlite_storage
 from src.infrastructure.persistence.sqlite_connection import sqlite_connection
-from src.infrastructure.persistence.storage_names import build_result_filename
+from src.infrastructure.persistence.storage_names import (
+    build_result_filename,
+    normalize_keyword_from_filename,
+    normalize_keyword_slug,
+)
 from src.services.price_history_service import parse_price_value
 from src.services.result_blacklist_service import (
     match_blacklist_keywords,
@@ -238,19 +242,33 @@ def _result_file_exists_sync(filename: str) -> bool:
     return row is not None
 
 
-async def delete_result_file_records(filename: str) -> int:
-    return await asyncio.to_thread(_delete_result_file_records_sync, filename)
+async def delete_result_file_data(filename: str) -> dict[str, int]:
+    """删除一个结果集的全部数据：结果记录、该关键词的历史价格与黑名单规则。"""
+    return await asyncio.to_thread(_delete_result_file_data_sync, filename)
 
 
-def _delete_result_file_records_sync(filename: str) -> int:
+def _delete_result_file_data_sync(filename: str) -> dict[str, int]:
     bootstrap_sqlite_storage()
+    keyword_slug = normalize_keyword_slug(normalize_keyword_from_filename(filename))
     with sqlite_connection() as conn:
-        cursor = conn.execute(
+        deleted_rows = conn.execute(
             "DELETE FROM result_items WHERE result_filename = ?",
             (filename,),
-        )
+        ).rowcount
+        deleted_snapshots = conn.execute(
+            "DELETE FROM price_snapshots WHERE keyword_slug = ?",
+            (keyword_slug,),
+        ).rowcount
+        deleted_rules = conn.execute(
+            "DELETE FROM result_blacklist_rules WHERE result_filename = ?",
+            (filename,),
+        ).rowcount
         conn.commit()
-    return int(cursor.rowcount or 0)
+    return {
+        "result_rows": int(deleted_rows or 0),
+        "price_snapshots": int(deleted_snapshots or 0),
+        "blacklist_rules": int(deleted_rules or 0),
+    }
 
 
 async def query_result_records(

@@ -16,7 +16,7 @@ from src.services.result_file_service import (
 )
 from src.services.result_storage_service import (
     build_result_ndjson,
-    delete_result_file_records,
+    delete_result_file_data,
     list_result_filenames,
     load_all_result_records,
     load_result_blacklist_keywords,
@@ -68,15 +68,20 @@ async def download_result_file(filename: str):
 
 @router.delete("/files/{filename:path}")
 async def delete_result_file(filename: str):
-    """删除指定的结果文件"""
+    """删除指定的结果文件，同时清除该关键词的历史价格和黑名单规则"""
     if ".." in filename or filename.startswith("/"):
         raise HTTPException(status_code=400, detail="非法的文件路径")
     if not filename.endswith(".jsonl"):
         raise HTTPException(status_code=400, detail="只能删除 .jsonl 文件")
-    deleted_rows = await delete_result_file_records(filename)
-    if deleted_rows <= 0:
+    if not await result_file_exists(filename):
         raise HTTPException(status_code=404, detail="文件不存在")
-    return {"message": f"文件 {filename} 已成功删除"}
+    deleted = await delete_result_file_data(filename)
+    return {
+        "message": f"文件 {filename} 已成功删除",
+        "deleted_items": deleted["result_rows"],
+        "deleted_price_snapshots": deleted["price_snapshots"],
+        "deleted_blacklist_rules": deleted["blacklist_rules"],
+    }
 
 
 @router.get("/{filename}")

@@ -191,17 +191,6 @@ def load_price_snapshots(keyword: str) -> list[dict]:
     return snapshots
 
 
-def delete_price_snapshots(keyword: str) -> int:
-    bootstrap_sqlite_storage()
-    with sqlite_connection() as conn:
-        cursor = conn.execute(
-            "DELETE FROM price_snapshots WHERE keyword_slug = ?",
-            (normalize_keyword_slug(keyword),),
-        )
-        conn.commit()
-    return int(cursor.rowcount or 0)
-
-
 def _dedupe_latest(records: Iterable[dict], group_key: str) -> list[dict]:
     latest_by_key: dict[str, dict] = {}
     for record in records:
