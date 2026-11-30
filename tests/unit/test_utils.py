@@ -58,7 +58,14 @@ def test_save_to_jsonl(tmp_path, monkeypatch):
             sort_order="asc",
         )
     )
-    assert records == [record]
+    # 读取路径会给记录补上可视性字段，这里验证写入的原始内容能完整读回。
+    stored_payloads = [
+        {key: value for key, value in item.items() if not key.startswith("_")}
+        for item in records
+    ]
+    assert stored_payloads == [record]
+    assert records[0]["_status"] == "active"
+    assert records[0]["_effective_hidden"] is False
 
 
 def test_error_status_code_falls_back_to_response_for_requests_http_error():
