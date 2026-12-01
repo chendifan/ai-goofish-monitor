@@ -10,7 +10,7 @@ from typing import Any, Awaitable, Callable, Optional
 
 from src.keyword_rule_engine import build_search_text, evaluate_keyword_rules
 from src.ai_message_builder import build_gate_block
-from src.domain.models.gate import Gate
+from src.domain.models.gate import Gate, GateResult
 from src.services.gate_engine import build_decision, evaluate_code_gates, verify_llm_claims
 from src.services.spec_facts import build_facts
 
@@ -36,6 +36,8 @@ class ItemAnalysisJob:
     registration_duration_text: str
     gates: tuple[Gate, ...] = ()
     price_baseline: dict[int, dict[str, Any]] = field(default_factory=dict)
+    target_spec: dict[str, Any] = field(default_factory=dict)
+    title_rejections: tuple[GateResult, ...] = ()
 
 
 class ItemAnalysisDispatcher:
@@ -78,9 +80,21 @@ class ItemAnalysisDispatcher:
     async def _process_job(self, job: ItemAnalysisJob) -> None:
         record = copy.deepcopy(job.final_record)
         item_data = record.get("商品信息", {}) or {}
-        record["卖家信息"] = await self._load_seller_info(job)
         gates = list(job.gates)
-        facts = build_facts(record, job.price_baseline)
+        if job.title_rejections:
+            # 标题初筛已经否决，卖家画像和模型精筛都不用跑。
+            record["卖家信息"] = {}
+            base = self._build_gate_reject_result(job, list(job.title_rejections))
+            base["analysis_source"] = "title_stage"
+            analysis = build_decision(gates, list(job.title_rejections), base)
+            record["ai_analysis"] = analysis
+            if await self._saver(record, job.keyword):
+                self.completed_count += 1
+            await self._notify_if_recommended(item_data, analysis)
+            return
+
+        record["卖家信息"] = await self._load_seller_info(job)
+        facts = build_facts(record, job.price_baseline, job.target_spec)
         code_results = evaluate_code_gates(facts, gates)
         hard_fail = [item for item in code_results if item.status == "fail" and item.hard]
         if gates and hard_fail and job.decision_mode == "ai":

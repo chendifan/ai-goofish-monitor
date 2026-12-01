@@ -87,6 +87,9 @@ SCHEMA_STATEMENTS = (
         seller TEXT,
         publish_time TEXT,
         link TEXT,
+        effective_price REAL,
+        price_basis TEXT,
+        price_basis_evidence TEXT,
         UNIQUE(keyword_slug, run_id, item_id)
     )
     """,
@@ -143,6 +146,7 @@ def init_schema(conn: sqlite3.Connection) -> None:
     for statement in SCHEMA_STATEMENTS:
         conn.execute(statement)
     _migrate_result_items_status(conn)
+    _migrate_price_snapshots_price_basis(conn)
     conn.commit()
 
 
@@ -164,6 +168,26 @@ def _migrate_result_items_status(conn: sqlite3.Connection) -> None:
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_results_filename_status_crawl"
         " ON result_items(result_filename, status, crawl_time DESC)"
+    )
+
+
+def _migrate_price_snapshots_price_basis(conn: sqlite3.Connection) -> None:
+    """为 price_snapshots 表添加价格口径列（仅执行一次）。"""
+    row = conn.execute(
+        "SELECT value FROM app_metadata WHERE key = 'migration:price_snapshots_price_basis'"
+    ).fetchone()
+    if row is not None:
+        return
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(price_snapshots)").fetchall()]
+    for column, declaration in (
+        ("effective_price", "REAL"),
+        ("price_basis", "TEXT"),
+        ("price_basis_evidence", "TEXT"),
+    ):
+        if column not in cols:
+            conn.execute(f"ALTER TABLE price_snapshots ADD COLUMN {column} {declaration}")
+    conn.execute(
+        "INSERT OR REPLACE INTO app_metadata(key, value) VALUES ('migration:price_snapshots_price_basis', 'done')"
     )
 
 

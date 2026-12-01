@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from src.domain.models.gate import Gate
 
@@ -23,6 +23,14 @@ def normalize_gate_slug(name: str) -> str:
 def resolve_gate_path(task_name: str, gates_dir: Optional[Path] = None) -> Path:
     directory = gates_dir or GATES_DIR
     return directory / f"{normalize_gate_slug(task_name)}.json"
+
+
+def target_spec_from_gates(gates: list[Gate]) -> dict[str, Any]:
+    """容量门禁就是历史价格换算目标规格时要用的口径。"""
+    for gate in gates:
+        if gate.kind == "capacity":
+            return dict(gate.params)
+    return {}
 
 
 def load_gates(task_name: str, gates_dir: Optional[Path] = None) -> list[Gate]:

@@ -52,12 +52,14 @@ from src.services.item_analysis_dispatcher import (
     ItemAnalysisDispatcher,
     ItemAnalysisJob,
 )
-from src.services.gate_loader import load_gates
+from src.services.gate_engine import evaluate_title_stage
+from src.services.gate_loader import load_gates, target_spec_from_gates
 from src.services.price_baseline import load_price_baseline
 from src.services.price_history_service import (
     build_market_reference,
     load_price_snapshots,
     record_market_snapshots,
+    update_price_snapshot_resolution,
 )
 from src.services.result_storage_service import load_processed_link_keys
 from src.services.seller_profile_cache import SellerProfileCache
@@ -65,6 +67,7 @@ from src.services.search_pagination import (
     advance_search_page,
     is_search_results_response,
 )
+from src.services.spec_facts import build_title_facts
 
 
 class RiskControlError(Exception):
@@ -522,7 +525,11 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
         decision_mode = "ai"
     keyword_rules = task_config.get("keyword_rules") or []
     task_gates = tuple(load_gates(task_config.get("task_name", "Untitled Task")))
-    task_price_baseline = load_price_baseline(task_config.get("task_name", "Untitled Task"))
+    task_target_spec = target_spec_from_gates(task_gates)
+    task_price_baseline = load_price_baseline(
+        task_config.get("task_name", "Untitled Task"),
+        target_spec=task_target_spec,
+    )
     free_shipping = task_config.get("free_shipping", False)
     raw_new_publish = task_config.get("new_publish_option") or ""
     new_publish_option = raw_new_publish.strip()
@@ -1007,6 +1014,7 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
                             run_id=history_run_id,
                             snapshot_time=datetime.now().isoformat(),
                             seen_item_ids=history_seen_item_ids,
+                            target_spec=task_target_spec,
                         )
                     )
 
@@ -1024,6 +1032,67 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
                             log_time(
                                 f"[页内进度 {i}/{total_items_on_page}] 商品 '{item_data['商品标题'][:20]}...' 已存在，跳过。"
                             )
+                            continue
+
+                        # 标题里就能判定硬性要求矛盾的先否决，这样详情页和模型调用都省下来。
+                        # 快照已经写入，标题阶段跳过的商品不影响历史价格。
+                        title_facts = build_title_facts(
+                            {"商品信息": item_data},
+                            task_price_baseline,
+                            task_target_spec,
+                        )
+                        title_rejections = evaluate_title_stage(title_facts, task_gates)
+                        if title_rejections:
+                            labels = "；".join(
+                                f"{gate.label}（{gate.evidence or gate.detail}）"
+                                for gate in title_rejections
+                            )
+                            log_time(
+                                "[页内进度 {0}/{1}] 标题初筛否决，跳过详情页和模型: {2}（{3}）".format(
+                                    i,
+                                    total_items_on_page,
+                                    item_data["商品标题"][:30],
+                                    labels,
+                                )
+                            )
+                            title_record = {
+                                "爬取时间": datetime.now().isoformat(),
+                                "搜索关键字": keyword,
+                                "任务名称": task_config.get("task_name", "Untitled Task"),
+                                "商品信息": item_data,
+                                "卖家信息": {},
+                                "价格口径": title_facts["price_resolution"],
+                                "价格参考": build_market_reference(
+                                    keyword=keyword,
+                                    item=item_data,
+                                    current_market_items=basic_items,
+                                    historical_snapshots=historical_snapshots,
+                                    target_spec=task_target_spec,
+                                ),
+                            }
+                            title_record["price_insight"] = title_record["价格参考"].get(
+                                "本商品价格位置", {}
+                            )
+                            analysis_dispatcher.submit(
+                                ItemAnalysisJob(
+                                    keyword=keyword,
+                                    task_name=task_config.get("task_name", "Untitled Task"),
+                                    decision_mode=decision_mode,
+                                    analyze_images=False,
+                                    prompt_text="",
+                                    keyword_rules=tuple(keyword_rules or []),
+                                    gates=task_gates,
+                                    price_baseline=task_price_baseline,
+                                    target_spec=task_target_spec,
+                                    final_record=title_record,
+                                    seller_id=None,
+                                    zhima_credit_text=None,
+                                    registration_duration_text="",
+                                    title_rejections=tuple(title_rejections),
+                                )
+                            )
+                            processed_links.add(unique_key)
+                            processed_item_count += 1
                             continue
 
                         log_time(
@@ -1135,11 +1204,21 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
                                     "商品信息": item_data,
                                     "卖家信息": {},
                                 }
+                                # 列表页只有标题，读不出标价是单条还是整套；拿到描述后重算一次。
+                                price_resolution = update_price_snapshot_resolution(
+                                    keyword=keyword,
+                                    run_id=history_run_id,
+                                    item_id=str(item_data.get("商品ID") or ""),
+                                    record=final_record,
+                                    target_spec=task_target_spec,
+                                )
+                                final_record["价格口径"] = price_resolution
                                 price_reference = build_market_reference(
                                     keyword=keyword,
                                     item=item_data,
                                     current_market_items=basic_items,
                                     historical_snapshots=historical_snapshots,
+                                    target_spec=task_target_spec,
                                 )
                                 final_record["价格参考"] = price_reference
                                 final_record["price_insight"] = price_reference.get(
@@ -1158,6 +1237,7 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
                                         keyword_rules=tuple(keyword_rules or []),
                                         gates=task_gates,
                                         price_baseline=task_price_baseline,
+                                        target_spec=task_target_spec,
                                         final_record=final_record,
                                         seller_id=str(user_id) if user_id else None,
                                         zhima_credit_text=zhima_credit_text,

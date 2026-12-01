@@ -10,14 +10,27 @@ import re
 from typing import Any
 
 from src.domain.models.gate import Gate, GateClaim, GateResult
-from src.services.spec_facts import DEFAULT_NUMBER_PATTERN, extract_number_values
+from src.services.spec_facts import DEFAULT_NUMBER_PATTERN, extract_number_values, group_matches
 
 _PASS_STATUSES = {"pass", "ok", "通过"}
 _FAIL_STATUSES = {"fail", "reject", "否决"}
+_TITLE_STAGE_KINDS = {"term", "capacity", "number"}
 
 
 def evaluate_code_gates(facts: dict[str, Any], gates: list[Gate]) -> list[GateResult]:
     return [evaluate_code_gate(gate, facts) for gate in gates if gate.source == "code"]
+
+
+def evaluate_title_stage(facts: dict[str, Any], gates: list[Gate]) -> list[GateResult]:
+    """标题初筛。只有标题本身和硬性要求矛盾时才否决，标题读不出的事实留给精筛阶段。"""
+    results: list[GateResult] = []
+    for gate in gates:
+        if gate.source != "code" or not gate.hard or gate.kind not in _TITLE_STAGE_KINDS:
+            continue
+        result = evaluate_code_gate(gate, facts)
+        if result.status == "fail":
+            results.append(result)
+    return results
 
 
 def evaluate_code_gate(gate: Gate, facts: dict[str, Any]) -> GateResult:
@@ -119,6 +132,15 @@ def _evaluate_capacity(gate: Gate, facts: dict[str, Any]) -> GateResult:
     groups = list(facts["capacities"])
     if facts.get("model_code_kit"):
         groups.append(facts["model_code_kit"])
+    offer = facts.get("offer_quantity") or {}
+    required_quantity = int(required.get("quantity", 0) or 0)
+    if offer.get("quantity") is not None and required_quantity and offer["quantity"] != required_quantity:
+        return _result(
+            gate,
+            "fail",
+            evidence=offer["evidence"],
+            detail=f"卖家实际出售 {offer['quantity']} 份，与要求的 {required_quantity} 份不符",
+        )
     if not groups:
         return _result(gate, "needs_confirm", detail="文本里没有容量信息")
 
@@ -177,13 +199,55 @@ def _evaluate_price_basis(gate: Gate, facts: dict[str, Any]) -> GateResult:
     if displayed is None:
         return _result(gate, "needs_confirm", detail="无法解析标价")
 
+    resolution = facts["price_resolution"]
+    if resolution["basis"] == "unknown":
+        return _result(gate, "needs_confirm", detail="文本里没有规格，无法判断标价对应哪一份")
+    if resolution["basis"] == "ambiguous_offer":
+        return _result(
+            gate,
+            "needs_confirm",
+            evidence=resolution["evidence"],
+            detail="卖家说两种都能出，标价对应哪一份无法确定",
+        )
+    if resolution["basis"] == "quantity_mismatch":
+        return _result(
+            gate,
+            "fail",
+            evidence=resolution["evidence"],
+            detail="卖家实际出售的份数不是目标规格，标价不能算成目标规格价格",
+        )
+    if resolution["basis"] == "spec_mismatch":
+        return _result(
+            gate,
+            "fail",
+            evidence=resolution["evidence"],
+            detail=f"文本里的规格 {resolution['evidence']} 不是目标规格，标价无法换算成目标规格价格",
+        )
+
     if params.get("mode") == "baseline_compare":
         baseline = facts.get("price_baseline") or {}
         target = int(params.get("target_capacity", 0))
         evidence = f"标价 {displayed}"
         words = facts["price_basis_words"]
+        if resolution["basis"] == "explicit_kit":
+            return _result(
+                gate,
+                "pass",
+                evidence=resolution["evidence"],
+                detail=f"文本写明了整套价 {resolution['effective_price']}",
+            )
         if words["kit"]:
             return _result(gate, "pass", evidence=evidence, detail=f"文本说明按整套计价（{words['kit']}）")
+        if resolution["basis"] == "unit_price":
+            return _result(
+                gate,
+                "pass",
+                evidence=resolution["evidence"],
+                detail=(
+                    f"文本按单条计价（{words['unit']}），"
+                    f"按目标规格数量换算成 {resolution['effective_price']}"
+                ),
+            )
         if words["unit"]:
             return _result(gate, "fail", evidence=evidence, detail=f"文本说明按单条计价（{words['unit']}），标价不是整套价格")
         kit_bucket = baseline.get("kit", {}).get(target)
@@ -230,12 +294,7 @@ def _evaluate_price_basis(gate: Gate, facts: dict[str, Any]) -> GateResult:
 
 
 def _group_matches(group: dict[str, Any], required: dict[str, Any]) -> bool:
-    for key, value in required.items():
-        if key == "mode" or group.get(key) is None:
-            continue
-        if group.get(key) != int(value):
-            return False
-    return True
+    return group_matches(group, required)
 
 
 def _same_price(price: float, displayed: float, tolerance: float) -> bool:

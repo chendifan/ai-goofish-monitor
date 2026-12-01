@@ -1,6 +1,8 @@
 import asyncio
 
-from src.services.gate_loader import load_gates
+from src.services.gate_engine import evaluate_title_stage
+from src.services.gate_loader import load_gates, target_spec_from_gates
+from src.services.spec_facts import build_title_facts
 
 from src.services.item_analysis_dispatcher import (
     ItemAnalysisDispatcher,
@@ -324,3 +326,70 @@ def test_pending_gate_keeps_item_out_of_notifications():
     assert analysis["is_recommended"] is False
     assert "标价必须是两条共64G的价格，不能是单条价" in analysis["open_questions"]
     assert notifications == []
+
+
+def test_title_stage_rejection_skips_seller_lookup_and_ai():
+    gates = tuple(load_gates("DDR5 6400 64G"))
+    saved_records = []
+    title_facts = build_title_facts(
+        {"商品信息": {"商品标题": "光威龙武 DDR5 6400 海力士 M-die 只出一条！", "当前售价": "3666"}},
+        target_spec=target_spec_from_gates(list(gates)),
+    )
+    rejections = tuple(evaluate_title_stage(title_facts, list(gates)))
+    assert rejections
+
+    async def seller_loader(user_id: str):
+        raise AssertionError("标题初筛否决后不应再采集卖家信息")
+
+    async def image_downloader(product_id: str, image_urls: list[str], task_name: str):
+        raise AssertionError("标题初筛否决后不应下载图片")
+
+    async def ai_analyzer(record: dict, image_paths: list[str], prompt_text: str):
+        raise AssertionError("标题初筛否决后不应调用模型")
+
+    async def notifier(item_data: dict, reason: str):
+        return None
+
+    async def saver(record: dict, keyword: str):
+        saved_records.append(record)
+        return True
+
+    async def run():
+        dispatcher = ItemAnalysisDispatcher(
+            concurrency=1,
+            skip_ai_analysis=False,
+            seller_loader=seller_loader,
+            image_downloader=image_downloader,
+            ai_analyzer=ai_analyzer,
+            notifier=notifier,
+            saver=saver,
+        )
+        dispatcher.submit(
+            ItemAnalysisJob(
+                keyword="demo",
+                task_name="Demo",
+                decision_mode="ai",
+                analyze_images=False,
+                prompt_text="prompt",
+                keyword_rules=(),
+                final_record={
+                    "商品信息": {"商品ID": "3", "商品标题": "光威龙武 DDR5 6400 只出一条！", "当前售价": "3666"},
+                    "卖家信息": {},
+                    "价格口径": title_facts["price_resolution"],
+                },
+                seller_id=None,
+                zhima_credit_text=None,
+                registration_duration_text="",
+                gates=gates,
+                target_spec=target_spec_from_gates(list(gates)),
+                title_rejections=rejections,
+            )
+        )
+        await dispatcher.join()
+
+    asyncio.run(run())
+    analysis = saved_records[0]["ai_analysis"]
+    assert analysis["analysis_source"] == "title_stage"
+    assert analysis["decision"] == "reject"
+    assert "只出一条" in analysis["reason"]
+    assert saved_records[0]["价格口径"]["basis"] == "quantity_mismatch"

@@ -13,6 +13,7 @@ from typing import Any, Iterable, Optional
 
 from src.infrastructure.persistence.sqlite_bootstrap import bootstrap_sqlite_storage
 from src.infrastructure.persistence.sqlite_connection import sqlite_connection
+from src.services.spec_facts import build_facts
 
 PRICE_HISTORY_DIR = "price_history"
 DEFAULT_HISTORY_WINDOW_DAYS = 30
@@ -60,6 +61,11 @@ def _to_day(iso_text: str) -> str:
     return iso_text[:10]
 
 
+def _effective_price(record: dict) -> Optional[float]:
+    """历史价格只用换算后的价格。商品不按目标规格报价时，这个标价不能当成目标规格的价格样本。"""
+    return parse_price_value(record.get("effective_price"))
+
+
 def _build_snapshot_record(
     *,
     keyword: str,
@@ -67,6 +73,7 @@ def _build_snapshot_record(
     item: dict,
     run_id: str,
     snapshot_time: str,
+    target_spec: Optional[dict] = None,
 ) -> Optional[dict]:
     item_id = str(item.get("商品ID") or "").strip()
     link = str(item.get("商品链接") or "").strip()
@@ -74,6 +81,11 @@ def _build_snapshot_record(
     price_value = parse_price_value(item.get("当前售价"))
     if not unique_id or price_value is None:
         return None
+
+    resolution = build_facts(
+        {"商品信息": {"商品标题": item.get("商品标题") or "", "当前售价": price_value}},
+        target_spec=target_spec,
+    )["price_resolution"]
 
     return {
         "snapshot_time": snapshot_time,
@@ -85,6 +97,9 @@ def _build_snapshot_record(
         "title": item.get("商品标题") or "",
         "price": price_value,
         "price_display": item.get("当前售价") or "",
+        "effective_price": resolution["effective_price"],
+        "price_basis": resolution["basis"],
+        "price_basis_evidence": resolution["evidence"],
         "tags": item.get("商品标签") or [],
         "region": item.get("发货地区") or "",
         "seller": item.get("卖家昵称") or "",
@@ -101,6 +116,7 @@ def record_market_snapshots(
     run_id: str,
     snapshot_time: Optional[str] = None,
     seen_item_ids: Optional[set[str]] = None,
+    target_spec: Optional[dict] = None,
 ) -> list[dict]:
     snapshot_time = _safe_iso_datetime(snapshot_time)
     seen = seen_item_ids if seen_item_ids is not None else set()
@@ -113,6 +129,7 @@ def record_market_snapshots(
             item=item,
             run_id=run_id,
             snapshot_time=snapshot_time,
+            target_spec=target_spec,
         )
         if record is None or record["item_id"] in seen:
             continue
@@ -131,8 +148,9 @@ def record_market_snapshots(
                 INSERT OR IGNORE INTO price_snapshots (
                     keyword_slug, keyword, task_name, snapshot_time, snapshot_day,
                     run_id, item_id, title, price, price_display, tags_json, region,
-                    seller, publish_time, link
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    seller, publish_time, link, effective_price, price_basis,
+                    price_basis_evidence
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     keyword_slug,
@@ -150,10 +168,46 @@ def record_market_snapshots(
                     record.get("seller", ""),
                     record.get("publish_time", ""),
                     record.get("link", ""),
+                    record.get("effective_price"),
+                    record.get("price_basis", ""),
+                    record.get("price_basis_evidence", ""),
                 ),
             )
         conn.commit()
     return records
+
+
+def update_price_snapshot_resolution(
+    *,
+    keyword: str,
+    run_id: str,
+    item_id: str,
+    record: dict,
+    target_spec: Optional[dict] = None,
+) -> dict:
+    """详情页拿到描述后重算这个商品的价格口径，列表页只有标题时读不出单条还是整套。"""
+    resolution = build_facts(record, target_spec=target_spec)["price_resolution"]
+    if not item_id:
+        return resolution
+    bootstrap_sqlite_storage()
+    with sqlite_connection() as conn:
+        conn.execute(
+            """
+            UPDATE price_snapshots
+            SET effective_price = ?, price_basis = ?, price_basis_evidence = ?
+            WHERE keyword_slug = ? AND run_id = ? AND item_id = ?
+            """,
+            (
+                resolution["effective_price"],
+                resolution["basis"],
+                resolution["evidence"],
+                normalize_keyword_slug(keyword),
+                run_id,
+                item_id,
+            ),
+        )
+        conn.commit()
+    return resolution
 
 
 def load_price_snapshots(keyword: str) -> list[dict]:
@@ -181,6 +235,9 @@ def load_price_snapshots(keyword: str) -> list[dict]:
                 "title": row["title"],
                 "price": row["price"],
                 "price_display": row["price_display"],
+                "effective_price": row["effective_price"],
+                "price_basis": row["price_basis"],
+                "price_basis_evidence": row["price_basis_evidence"],
                 "tags": json.loads(row["tags_json"] or "[]"),
                 "region": row["region"],
                 "seller": row["seller"],
@@ -202,8 +259,8 @@ def _dedupe_latest(records: Iterable[dict], group_key: str) -> list[dict]:
 
 
 def _summarize_prices(records: Iterable[dict]) -> dict:
-    entries = [record for record in records if parse_price_value(record.get("price")) is not None]
-    prices = [float(record["price"]) for record in entries]
+    entries = [record for record in records if _effective_price(record) is not None]
+    prices = [float(_effective_price(record)) for record in entries]
     if not prices:
         return {
             "sample_count": 0,
@@ -274,8 +331,12 @@ def build_item_price_context(
         return {"observation_count": 0, "deal_score": None, "deal_label": "暂无数据"}
 
     latest_item_snapshot = item_snapshots[-1]
-    price_now = current_price if current_price is not None else parse_price_value(latest_item_snapshot.get("price"))
-    historical_prices = [float(record["price"]) for record in item_snapshots if parse_price_value(record.get("price")) is not None]
+    price_now = current_price if current_price is not None else _effective_price(latest_item_snapshot)
+    historical_prices = [
+        float(_effective_price(record))
+        for record in item_snapshots
+        if _effective_price(record) is not None
+    ]
     source_snapshots = market_snapshots if market_snapshots is not None else snapshots
     latest_run_id = str(source_snapshots[-1].get("run_id") or "") if source_snapshots else ""
     latest_market = _dedupe_latest(
@@ -327,20 +388,30 @@ def build_market_reference(
     item: dict,
     current_market_items: list[dict],
     historical_snapshots: list[dict],
+    target_spec: Optional[dict] = None,
 ) -> dict:
     current_market_records = []
     for market_item in current_market_items:
-        price = parse_price_value(market_item.get("当前售价"))
-        if price is None:
+        facts = build_facts(
+            {"商品信息": {"商品标题": market_item.get("商品标题") or "", "当前售价": market_item.get("当前售价")}},
+            target_spec=target_spec,
+        )
+        effective = facts["price_resolution"]["effective_price"]
+        if effective is None:
             continue
-        current_market_records.append({"price": price})
+        current_market_records.append({"effective_price": effective})
 
     market_snapshot = _summarize_prices(current_market_records)
     history_summary = _summarize_prices(_dedupe_latest(historical_snapshots, "item_id"))
+    item_facts = build_facts(
+        {"商品信息": {"商品标题": item.get("商品标题") or "", "当前售价": item.get("当前售价")}},
+        target_spec=target_spec,
+    )
+    resolution = item_facts["price_resolution"]
     item_context = build_item_price_context(
         historical_snapshots,
         item_id=str(item.get("商品ID") or ""),
-        current_price=parse_price_value(item.get("当前售价")),
+        current_price=resolution["effective_price"],
     )
     return {
         "当前搜索样本": market_snapshot,

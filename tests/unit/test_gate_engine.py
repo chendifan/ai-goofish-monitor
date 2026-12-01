@@ -212,6 +212,17 @@ def test_price_basis_trusts_explicit_unit_or_kit_wording():
     assert kit_price["price_basis"].status == "pass"
 
 
+def test_bare_module_count_in_title_counts_as_capacity():
+    """标题只写 16x2 不带单位时也要读到规格，否则门禁只能判待确认。"""
+    gates = load_gates("DDR5 6400 64G")
+    assert _result_for(gates, _record("金百达 ddr5 6400 海力士 m cl32 16x2", "3000"), "capacity").status == "fail"
+
+
+def test_price_basis_needs_confirm_when_text_has_no_spec():
+    gates = load_gates("DDR5 6400 64G")
+    assert _result_for(gates, _record("内存条 全新 包邮 喜欢直接拍", "3000"), "price_basis").status == "needs_confirm"
+
+
 def test_gate_block_requires_verbatim_quote():
     gates = load_gates("DDR5 6400 64G")
     block = build_gate_block(gates)
