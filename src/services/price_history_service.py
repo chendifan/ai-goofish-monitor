@@ -259,8 +259,12 @@ def _dedupe_latest(records: Iterable[dict], group_key: str) -> list[dict]:
 
 
 def _summarize_prices(records: Iterable[dict]) -> dict:
-    entries = [record for record in records if _effective_price(record) is not None]
-    prices = [float(_effective_price(record)) for record in entries]
+    prices = [float(_effective_price(record)) for record in records if _effective_price(record) is not None]
+    return _price_stats(prices)
+
+
+def _price_stats(prices: list[float]) -> dict:
+    """没有可归属目标规格的样本时统计值用 None，不能算平均。"""
     if not prices:
         return {
             "sample_count": 0,
@@ -269,7 +273,6 @@ def _summarize_prices(records: Iterable[dict]) -> dict:
             "min_price": None,
             "max_price": None,
         }
-
     return {
         "sample_count": len(prices),
         "avg_price": round(sum(prices) / len(prices), 2),
@@ -337,6 +340,7 @@ def build_item_price_context(
         for record in item_snapshots
         if _effective_price(record) is not None
     ]
+    item_stats = _price_stats(historical_prices)
     source_snapshots = market_snapshots if market_snapshots is not None else snapshots
     latest_run_id = str(source_snapshots[-1].get("run_id") or "") if source_snapshots else ""
     latest_market = _dedupe_latest(
@@ -350,11 +354,11 @@ def build_item_price_context(
     score = 50
     if price_now is not None and market_avg:
         score += int(((market_avg - price_now) / market_avg) * 60)
-    if price_now is not None and historical_prices:
-        historical_max = max(historical_prices)
+    if price_now is not None and item_stats["sample_count"]:
+        historical_max = item_stats["max_price"]
         if historical_max > 0:
             score += int(((historical_max - price_now) / historical_max) * 20)
-        if math.isclose(price_now, min(historical_prices), rel_tol=0.001):
+        if math.isclose(price_now, item_stats["min_price"], rel_tol=0.001):
             score += 8
     score = max(0, min(100, score))
 
@@ -365,20 +369,20 @@ def build_item_price_context(
         change_percent = round(change_amount / previous_price * 100, 2)
 
     return {
-        "observation_count": len(historical_prices),
+        "observation_count": item_stats["sample_count"],
         "current_price": price_now,
-        "avg_price": round(sum(historical_prices) / len(historical_prices), 2),
-        "median_price": round(float(median(historical_prices)), 2),
-        "min_price": round(min(historical_prices), 2),
-        "max_price": round(max(historical_prices), 2),
+        "avg_price": item_stats["avg_price"],
+        "median_price": item_stats["median_price"],
+        "min_price": item_stats["min_price"],
+        "max_price": item_stats["max_price"],
         "first_seen_at": item_snapshots[0].get("snapshot_time"),
         "last_seen_at": latest_item_snapshot.get("snapshot_time"),
         "market_avg_price": market_avg,
         "market_median_price": market_median,
         "price_change_amount": change_amount,
         "price_change_percent": change_percent,
-        "deal_score": score,
-        "deal_label": _resolve_deal_label(score),
+        "deal_score": None if item_stats["sample_count"] == 0 else score,
+        "deal_label": "暂无数据" if item_stats["sample_count"] == 0 else _resolve_deal_label(score),
     }
 
 

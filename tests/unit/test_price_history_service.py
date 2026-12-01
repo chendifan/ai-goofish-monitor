@@ -97,3 +97,33 @@ def test_record_market_snapshots_and_build_price_history_insights(tmp_path, monk
     assert item_context["max_price"] == 10000.0
     assert item_context["price_change_amount"] == -500.0
     assert item_context["deal_label"] == "高性价比"
+
+
+def test_item_price_context_for_item_that_cannot_be_attributed(tmp_path, monkeypatch):
+    """标价不能归属目标规格的商品没有价格样本，这里不能算平均。"""
+    monkeypatch.chdir(tmp_path)
+    target_spec = {"total": 64, "per_module": 32, "quantity": 2}
+    record_market_snapshots(
+        keyword="ddr5 6400 64g",
+        task_name="DDR5 6400 64G",
+        items=[
+            {
+                "商品ID": "2001",
+                "商品标题": "金百达 ddr5 6400 海力士 m cl32 16x2",
+                "当前售价": "¥3163",
+                "商品链接": "https://www.goofish.com/item?id=2001",
+            }
+        ],
+        run_id="run-1",
+        snapshot_time="2026-01-01T12:00:00",
+        seen_item_ids=set(),
+        target_spec=target_spec,
+    )
+
+    snapshots = load_price_snapshots("ddr5 6400 64g")
+    context = build_item_price_context(snapshots, item_id="2001", current_price=None)
+    assert context["observation_count"] == 0
+    assert context["avg_price"] is None
+    assert context["deal_score"] is None
+    assert context["deal_label"] == "暂无数据"
+    assert context["last_seen_at"] == "2026-01-01T12:00:00"
