@@ -12,7 +12,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 GateStatus = Literal["pass", "fail", "needs_confirm"]
-GateKind = Literal["term", "capacity", "number", "credit", "price_basis", "llm"]
+GateKind = Literal["term", "capacity", "number", "credit", "price_basis", "shipping", "llm"]
 
 
 class Gate(BaseModel):

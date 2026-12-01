@@ -25,6 +25,8 @@
     {"task": "4090 48G", "title": "出全新4090涡轮 24g 48G都有 三年质保", "gate": "capacity", "expected": "needs_confirm", "note": "多档商品，标价对应哪一档不确定"},
     {"task": "4090 48G", "title": "源头工厂出 RTX4090D涡轮 48G 三年质保", "gate": "core", "expected": "fail", "note": "4090D 不要"},
     {"task": "4090 48G", "title": "4090 48G 8卡运算服务器 需要部署", "gate": "category", "expected": "fail"},
-    {"task": "4090 48G", "title": "4090 48G 涡轮卡 个人出 无保修", "gate": "warranty", "expected": "fail", "note": "否定措辞不能当成提供保修"}
+    {"task": "4090 48G", "title": "4090 48G 涡轮卡 个人出 无保修", "gate": "warranty", "expected": "fail", "note": "否定措辞不能当成提供保修"},
+    {"task": "DDR5 6400 64G", "title": "芝奇幻锋戟 DDR5 6400 64G 双32G套条 本地自提", "gate": "shipping", "expected": "pass", "note": "自提只是可选的交付方式，不构成排除邮寄"},
+    {"task": "DDR5 6400 64G", "title": "芝奇 64G（32G×2）6400 C32 套条 仅自提 不出外地", "gate": "shipping", "expected": "fail", "note": "写明排除邮寄才是否决"}
   ]
 }

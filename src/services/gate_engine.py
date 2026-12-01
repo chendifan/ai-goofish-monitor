@@ -14,7 +14,7 @@ from src.services.spec_facts import DEFAULT_NUMBER_PATTERN, extract_number_value
 
 _PASS_STATUSES = {"pass", "ok", "通过"}
 _FAIL_STATUSES = {"fail", "reject", "否决"}
-_TITLE_STAGE_KINDS = {"term", "capacity", "number"}
+_TITLE_STAGE_KINDS = {"term", "capacity", "number", "shipping"}
 
 
 def evaluate_code_gates(facts: dict[str, Any], gates: list[Gate]) -> list[GateResult]:
@@ -44,6 +44,8 @@ def evaluate_code_gate(gate: Gate, facts: dict[str, Any]) -> GateResult:
         return _evaluate_credit(gate, facts)
     if gate.kind == "price_basis":
         return _evaluate_price_basis(gate, facts)
+    if gate.kind == "shipping":
+        return _evaluate_shipping(gate, facts)
     return _result(gate, "needs_confirm", detail=f"未知门禁类型 {gate.kind}")
 
 
@@ -125,6 +127,27 @@ def _evaluate_term(gate: Gate, facts: dict[str, Any]) -> GateResult:
     if not gate.patterns or gate.params.get("pass_when_absent"):
         return _result(gate, "pass", detail="未出现禁止项")
     return _result(gate, "needs_confirm", detail="文本里没有 " + "/".join(gate.patterns))
+
+
+def _evaluate_shipping(gate: Gate, facts: dict[str, Any]) -> GateResult:
+    """只看邮寄维度。提到自提不算冲突，明确排除邮寄才算。"""
+    dimension = facts["fields"].get("shipping", "")
+    excluded = [word for word in gate.forbidden if word in dimension]
+    signals = [word for word in gate.patterns if word in dimension]
+    if excluded and signals:
+        return _result(
+            gate,
+            "needs_confirm",
+            evidence=f"{excluded[0]} / {signals[0]}",
+            detail=f"文本写 {excluded[0]}，与邮寄信息 {signals[0]} 矛盾",
+        )
+    if excluded:
+        return _result(gate, "fail", evidence=_snippet(dimension, excluded[0]), detail=f"明确排除邮寄：{excluded[0]}")
+    if signals:
+        return _result(gate, "pass", evidence=_snippet(dimension, signals[0]), detail=f"支持邮寄（{signals[0]}）")
+    if gate.params.get("pass_when_absent"):
+        return _result(gate, "pass", detail="没有说明邮寄方式，按不限邮寄处理")
+    return _result(gate, "needs_confirm", detail="没有说明邮寄方式")
 
 
 def _evaluate_capacity(gate: Gate, facts: dict[str, Any]) -> GateResult:

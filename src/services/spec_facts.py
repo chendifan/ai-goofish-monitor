@@ -43,6 +43,12 @@ _KIT_TOTAL_SUFFIX = re.compile(r"-(\d+)(?!\d)")
 # “单条”“单根”有时是在说单条容量或单根不出，不能当成标价口径。
 _PRICE_CONTEXT_MARKERS = ("价", "价格", "元", "￥")
 _NOT_PRICE_CONTEXT = re.compile(r"^\s*(?:容量|规格|编号|颗粒|不[出卖拆]|单卖)", re.IGNORECASE)
+
+# 邮寄维度单独抽出来：平台的包邮标签和文本里的自提说法是两个来源。
+# 卖家写“本地自提”通常只是补一个可选的自提方式，不等于不接受邮寄，
+# 只有明确排除邮寄的说法才构成冲突。
+_SHIPPING_TERMS = ("包邮", "邮寄", "快递", "顺丰", "到付", "自提", "面交", "当面", "同城", "发货", "配送", "运费")
+_SHIPPING_SEGMENT_SPLIT = re.compile(r"[，,。；;！!？?、\n]")
 _PRICE_AFTER_WORD = re.compile(r"^\s*(\d{2,6})(?!\d)")
 
 # 卖家写整套价时通常紧跟数量词或“套条/套装”，例如“标价为32g单根，两根6588”。
@@ -97,6 +103,21 @@ def build_item_text(record: dict[str, Any]) -> str:
     return normalize_text(" ".join(part for part in parts if part))
 
 
+def extract_shipping_dimension(record: dict[str, Any]) -> str:
+    """把邮寄与自提相关的表述单独读出来，包含平台标签里的包邮。"""
+    item = record.get("商品信息", {}) or {}
+    parts: list[str] = []
+    for tag in item.get("商品标签") or []:
+        text = normalize_text(str(tag))
+        if any(term in text for term in _SHIPPING_TERMS):
+            parts.append(text)
+    for segment in _SHIPPING_SEGMENT_SPLIT.split(build_item_text(record)):
+        text = normalize_text(segment)
+        if any(term in text for term in _SHIPPING_TERMS):
+            parts.append(text)
+    return " ".join(parts)
+
+
 def build_title_facts(
     record: dict[str, Any],
     price_baseline: Optional[dict[int, dict[str, Any]]] = None,
@@ -109,6 +130,7 @@ def build_title_facts(
             "商品信息": {
                 "商品标题": item.get("商品标题") or "",
                 "当前售价": item.get("当前售价"),
+                "商品标签": item.get("商品标签") or [],
             }
         },
         price_baseline,
@@ -157,6 +179,7 @@ def build_facts(
         "fields": {
             "region": normalize_text(str(item.get("发货地区") or "")),
             "seller_credit": normalize_text(credit_text),
+            "shipping": extract_shipping_dimension(record),
         },
         "seller_credit_rank": _credit_rank(credit_text),
         "spec_numbers": spec_numbers,

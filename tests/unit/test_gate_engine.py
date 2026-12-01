@@ -3,9 +3,9 @@ from pathlib import Path
 
 from src.ai_message_builder import build_gate_block
 from src.domain.models.gate import Gate
-from src.services.gate_engine import build_decision, evaluate_code_gates, verify_llm_claims
+from src.services.gate_engine import build_decision, evaluate_code_gates, evaluate_title_stage, verify_llm_claims
 from src.services.gate_loader import load_gates
-from src.services.spec_facts import build_facts, build_item_text
+from src.services.spec_facts import build_facts, build_item_text, build_title_facts
 
 
 def _record(title: str, price: str, *, region: str = "广东", credit: str = "卖家信用极好") -> dict:
@@ -180,6 +180,41 @@ def test_description_text_can_satisfy_gates_that_title_alone_cannot():
     assert desc_results["capacity"].status == "pass"
     assert desc_results["warranty"].status == "pass"
     assert desc_results["category"].status == "pass"
+
+
+def test_pickup_option_alone_does_not_fail_shipping_gate():
+    """卖家写“本地自提”只是补一个可选的自提方式，平台标签显示包邮时不能当成不接受邮寄。"""
+    gates = load_gates("DDR5 6400 64G")
+    record = _record("芝奇幻锋戟 ddr5 6400 64g 双32g套条 本地自提", "5205")
+    record["商品信息"]["商品标签"] = ["包邮"]
+    assert _result_for(gates, record, "shipping").status == "pass"
+
+
+def test_shipping_dimension_is_read_from_platform_tags_at_title_stage():
+    gates = load_gates("DDR5 6400 64G")
+    record = {
+        "商品信息": {
+            "商品标题": "芝奇 64g（32g×2）6400 c32 套条 本地自提",
+            "当前售价": "5205",
+            "商品标签": ["包邮"],
+        }
+    }
+    assert not [item for item in evaluate_title_stage(build_title_facts(record), gates) if item.gate_id == "shipping"]
+
+
+def test_shipping_gate_still_rejects_text_that_excludes_shipping():
+    gates = load_gates("DDR5 6400 64G")
+    result = _result_for(gates, _record("芝奇 64g（32g×2）6400 c32 套条 仅自提 不出外地", "6200"), "shipping")
+    assert result.status == "fail"
+    assert "仅自提" in result.evidence
+
+
+def test_pickup_only_text_against_free_shipping_tag_needs_confirm():
+    gates = load_gates("DDR5 6400 64G")
+    record = _record("芝奇 64g（32g×2）6400 c32 套条", "6200")
+    record["商品信息"]["商品标签"] = ["包邮"]
+    record["商品信息"]["商品描述"] = "仅自提，不出外地"
+    assert _result_for(gates, record, "shipping").status == "needs_confirm"
 
 
 def test_price_baseline_flags_a_price_closer_to_a_lower_spec_bucket():
