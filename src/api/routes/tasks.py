@@ -5,7 +5,6 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from typing import List
 import os
-import aiofiles
 from src.api.dependencies import (
     get_process_service,
     get_scheduler_service,
@@ -18,8 +17,11 @@ from src.services.scheduler_service import SchedulerService
 from src.services.task_generation_service import TaskGenerationService
 from src.services.task_generation_runner import (
     build_task_create,
+    build_criteria_filename,
+    save_generated_criteria,
     run_ai_generation_job,
 )
+from src.services.prompt_file_cleanup_service import delete_prompt_file
 from src.services.task_payloads import serialize_task, serialize_tasks
 from src.domain.models.task import TaskCreate, TaskUpdate, TaskGenerateRequest
 from src.prompt_utils import generate_criteria
@@ -176,25 +178,19 @@ async def update_task(
                 )
                 if not str(description_for_ai or "").strip():
                     raise HTTPException(status_code=400, detail="AI 模式下详细需求不能为空。")
-                safe_keyword = "".join(
-                    c for c in existing_task.keyword.lower().replace(' ', '_')
-                    if c.isalnum() or c in "_-"
-                ).rstrip()
-                output_filename = f"prompts/{safe_keyword}_criteria.txt"
+                target_keyword = task_update.keyword or existing_task.keyword
+                output_filename = build_criteria_filename(target_keyword)
+                previous_criteria_file = existing_task.ai_prompt_criteria_file
+                # 关键词变了会换文件名，旧文件先清掉，避免留下没有任务对应的 prompt。
+                if previous_criteria_file and previous_criteria_file != output_filename:
+                    delete_prompt_file(previous_criteria_file)
                 print(f"目标文件路径: {output_filename}")
                 print("开始调用 AI 生成新的分析标准...")
                 generated_criteria = await generate_criteria(
                     user_description=description_for_ai,
                     reference_file_path="prompts/macbook_criteria.txt"
                 )
-                if not generated_criteria or len(generated_criteria.strip()) == 0:
-                    print("AI 返回的内容为空")
-                    raise HTTPException(status_code=500, detail="AI 未能生成分析标准，返回内容为空。")
-                print(f"保存新的分析标准到: {output_filename}")
-                os.makedirs("prompts", exist_ok=True)
-                async with aiofiles.open(output_filename, 'w', encoding='utf-8') as f:
-                    await f.write(generated_criteria)
-                print(f"新的分析标准已保存")
+                await save_generated_criteria(output_filename, generated_criteria)
                 task_update.ai_prompt_criteria_file = output_filename
                 print(f"已更新 ai_prompt_criteria_file 字段为: {output_filename}")
             except HTTPException:
@@ -239,6 +235,10 @@ async def delete_task(
                 await delete_result_file_data(build_result_filename(keyword))
     except Exception as e:
         print(f"删除任务结果文件时出错: {e}")
+    try:
+        delete_prompt_file(task.ai_prompt_criteria_file)
+    except Exception as e:
+        print(f"删除任务 prompt 文件时出错: {e}")
 
     try:
         log_file_path = resolve_task_log_path(task_id, task.task_name)
