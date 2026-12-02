@@ -1,5 +1,6 @@
 import asyncio
 import time
+from pathlib import Path
 
 
 def test_create_list_update_delete_task(api_client, api_context, sample_task_payload):
@@ -31,6 +32,64 @@ def test_create_list_update_delete_task(api_client, api_context, sample_task_pay
     response = api_client.get("/api/tasks")
     assert response.status_code == 200
     assert response.json() == []
+
+
+def test_delete_task_removes_generated_prompt_file(api_client, api_context, sample_task_payload, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    prompts_dir = tmp_path / "prompts"
+    prompts_dir.mkdir()
+    criteria_file = prompts_dir / "sony_a7m4_criteria.txt"
+    criteria_file.write_text("criteria", encoding="utf-8")
+
+    response = api_client.post("/api/tasks/", json=sample_task_payload)
+    assert response.status_code == 200
+
+    response = api_client.delete("/api/tasks/0")
+    assert response.status_code == 200
+    assert not criteria_file.exists()
+
+
+def test_delete_task_keeps_reference_prompt_example(api_client, api_context, sample_task_payload, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    prompts_dir = tmp_path / "prompts"
+    prompts_dir.mkdir()
+    reference_file = prompts_dir / "macbook_criteria.txt"
+    reference_file.write_text("reference", encoding="utf-8")
+
+    payload = dict(sample_task_payload)
+    payload["ai_prompt_criteria_file"] = "prompts/macbook_criteria.txt"
+    response = api_client.post("/api/tasks/", json=payload)
+    assert response.status_code == 200
+
+    response = api_client.delete("/api/tasks/0")
+    assert response.status_code == 200
+    assert reference_file.exists()
+
+
+def test_update_task_regeneration_removes_old_prompt_file(api_client, api_context, sample_task_payload, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    prompts_dir = tmp_path / "prompts"
+    prompts_dir.mkdir()
+    old_file = prompts_dir / "sony_a7m4_criteria.txt"
+    old_file.write_text("old criteria", encoding="utf-8")
+
+    async def fake_generate_criteria(*_args, **_kwargs):
+        return "new criteria"
+
+    monkeypatch.setattr("src.api.routes.tasks.generate_criteria", fake_generate_criteria)
+
+    response = api_client.post("/api/tasks/", json=sample_task_payload)
+    assert response.status_code == 200
+
+    payload = dict(sample_task_payload)
+    payload["keyword"] = "canon r6"
+    payload["description"] = "换关键词，需要重新生成分析标准。"
+    response = api_client.patch("/api/tasks/0", json=payload)
+    assert response.status_code == 200
+    updated = response.json()["task"]
+    assert updated["ai_prompt_criteria_file"] == "prompts/canon_r6_criteria.txt"
+    assert not old_file.exists()
+    assert (prompts_dir / "canon_r6_criteria.txt").read_text(encoding="utf-8") == "new criteria"
 
 
 def test_start_stop_task_updates_status(api_client, api_context, sample_task_payload):
@@ -75,7 +134,9 @@ def test_generate_keyword_mode_task_without_ai_criteria(api_client):
     assert created["keyword_rules"] == ["a7m4", "验货宝"]
 
 
-def test_generate_ai_task_returns_job_and_completes_async(api_client, api_context, monkeypatch):
+def test_generate_ai_task_returns_job_and_completes_async(api_client, api_context, monkeypatch, tmp_path):
+    # prompt 文件写在相对路径 prompts/ 下，切到 tmp_path 才不会污染仓库工作区。
+    monkeypatch.chdir(tmp_path)
     payload = {
         "task_name": "Apple Watch S10",
         "keyword": "apple watch s10",
@@ -119,6 +180,8 @@ def test_generate_ai_task_returns_job_and_completes_async(api_client, api_contex
     assert latest_job["task"]["ai_prompt_criteria_file"].endswith("_criteria.txt")
     assert latest_job["task"]["analyze_images"] is False
     assert api_context["scheduler_service"].reload_calls == 1
+    written_criteria = Path(latest_job["task"]["ai_prompt_criteria_file"]).resolve()
+    assert written_criteria.parent == (tmp_path / "prompts").resolve()
 
 
 def test_create_task_accepts_cron_alias(api_client, sample_task_payload):
