@@ -10,7 +10,6 @@ import base64
 from typing import Dict, List, Optional
 from datetime import datetime
 from dotenv import load_dotenv
-import httpx
 from openai import AsyncOpenAI
 from src.ai_message_builder import (
     build_analysis_text_prompt,
@@ -102,6 +101,7 @@ class AIClient:
     def __init__(self):
         self.settings: Optional[AISettings] = None
         self.client: Optional[AsyncOpenAI] = None
+        self.init_error: Optional[str] = None
         self.refresh()
 
     def _load_settings(self) -> None:
@@ -110,12 +110,14 @@ class AIClient:
 
     def refresh(self) -> None:
         self._load_settings()
+        self.init_error = None
         self.client = self._initialize_client()
 
     def _initialize_client(self) -> Optional[AsyncOpenAI]:
         """初始化 OpenAI 客户端"""
         if not self.settings or not self.settings.is_configured():
-            print("警告：AI 配置不完整，AI 功能将不可用")
+            self.init_error = "AI 配置不完整，请检查 .env 的 OPENAI_BASE_URL 与 OPENAI_MODEL_NAME。"
+            print(f"警告：{self.init_error}")
             return None
 
         try:
@@ -126,17 +128,24 @@ class AIClient:
 
             _sanitize_no_proxy_env()
 
+            # SDK 3.61 校验 timeout 时只接受数字、None、tuple 或 httpx2.Timeout，
+            # 传 httpx 的 Timeout 对象会构造失败。tuple (connect, read, write, pool)
+            # 在两个版本下都能用，并保持 write/pool 跟随请求超时。
+            timeout = (
+                self.settings.connect_timeout_seconds,
+                self.settings.request_timeout_seconds,
+                self.settings.request_timeout_seconds,
+                self.settings.request_timeout_seconds,
+            )
             return AsyncOpenAI(
                 api_key=self.settings.api_key,
                 base_url=self.settings.base_url,
-                timeout=httpx.Timeout(
-                    self.settings.request_timeout_seconds,
-                    connect=self.settings.connect_timeout_seconds,
-                ),
+                timeout=timeout,
                 # SDK 内部重试会让日志里的尝试次数失真，重试统一由应用层负责。
                 max_retries=self.settings.sdk_max_retries,
             )
         except Exception as e:
+            self.init_error = str(e)
             print(f"初始化 AI 客户端失败: {e}")
             return None
 

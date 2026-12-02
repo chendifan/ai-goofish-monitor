@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import src.infrastructure.external.ai_client as ai_client_module
 from src.infrastructure.external.ai_client import AIClient, _sanitize_no_proxy_env
 from src.services.ai_request_compat import build_responses_input
 
@@ -492,3 +493,53 @@ def test_call_ai_sends_reasoning_effort_even_when_the_thinking_gate_is_closed():
 
     assert request_history[0]["extra_body"] == {"reasoning_effort": "low"}
     assert "enable_thinking" not in request_history[0]["extra_body"]
+
+
+def _client_with_settings(monkeypatch, settings, async_openai_impl):
+    monkeypatch.setattr(ai_client_module, "AsyncOpenAI", async_openai_impl)
+    client = AIClient.__new__(AIClient)
+    client.settings = settings
+    client.init_error = None
+    return client
+
+
+def test_initialize_client_passes_timeout_as_tuple(monkeypatch):
+    captured = {}
+
+    def fake_async_openai(**kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(**kwargs)
+
+    settings = _fake_settings(
+        api_key="fake-key",
+        base_url="https://example.com",
+        proxy_url="",
+        is_configured=lambda: True,
+        request_timeout_seconds=20.0,
+        connect_timeout_seconds=5.0,
+        sdk_max_retries=1,
+    )
+    client = _client_with_settings(monkeypatch, settings, fake_async_openai)
+
+    assert client._initialize_client() is not None
+    assert captured["timeout"] == (5.0, 20.0, 20.0, 20.0)
+
+
+def test_initialize_client_records_failure_reason(monkeypatch):
+    settings = _fake_settings(
+        base_url="https://example.com",
+        proxy_url="",
+        api_key="fake-key",
+        is_configured=lambda: True,
+        request_timeout_seconds=20.0,
+        connect_timeout_seconds=5.0,
+        sdk_max_retries=0,
+    )
+
+    def fail_async_openai(**_kwargs):
+        raise TypeError("Invalid timeout: expected a number, None, a tuple or httpx2.Timeout")
+
+    client = _client_with_settings(monkeypatch, settings, fail_async_openai)
+
+    assert client._initialize_client() is None
+    assert "Invalid timeout" in client.init_error

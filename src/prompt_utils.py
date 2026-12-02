@@ -123,7 +123,9 @@ async def generate_criteria(
         if not ai_client.is_available():
             ai_client.refresh()
         if not ai_client.is_available():
-            raise RuntimeError("AI客户端未初始化，无法生成分析标准。请检查.env配置。")
+            raise RuntimeError(
+                f"AI客户端未初始化，无法生成分析标准。{ai_client.init_error or '请检查.env配置。'}"
+            )
 
         await _report_progress(progress_callback, "reference", "正在读取参考文件。")
         print(f"正在读取参考文件: {reference_file_path}")
